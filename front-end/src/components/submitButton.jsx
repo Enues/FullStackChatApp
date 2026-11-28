@@ -5,7 +5,7 @@ export default function SubmitButton({name}){
     const navigate = useNavigate();
 
     async function logIn() {
-        const resp = await fetch("http://localhost:80/api/v2/login", {
+        const resp = await fetch("/api/v2/login", {
             method: "POST",
             credentials: "include",//accept cookies
             headers: {

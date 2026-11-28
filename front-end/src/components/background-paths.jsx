@@ -76,7 +76,7 @@ export function BackgroundPaths( {title = "Background Paths"} ) {
     }
     
     const createRoom = async () => {
-        fetch("http://localhost:80/api/v1/room",{
+        fetch("/api/v1/room",{
             credentials: "include",
         })
         .then(resp => resp.json())
