@@ -43,7 +43,7 @@ func main() {
 	//new LogIn api
 	mux.HandleFunc("POST /api/v2/login", handlers.NewLogIn)
 
-	http.ListenAndServe(":80", corsMiddleware(mux))
+	http.ListenAndServe(":5000", corsMiddleware(mux))
 
 }
 func corsMiddleware(next http.Handler) http.Handler {

@@ -9,7 +9,7 @@ export default function SignInPage(){
 
     //once it completed do this
     useEffect(() => {
-        fetch("http://localhost:80/api/v1/auth" ,{
+        fetch("/api/v1/auth" ,{
                 credentials: "include"
             }
         ).then(resp => {

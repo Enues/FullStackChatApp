@@ -12,7 +12,7 @@ export default function ChatPage(){
     console.log(pfp)
     useEffect(() => {
         console.log("test of fetching in ChatPage")
-        fetch("http://localhost:80/api/v1/user" , {
+        fetch("/api/v1/user" , {
             method: "GET",
             credentials: "include"
         })

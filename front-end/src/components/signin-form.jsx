@@ -221,7 +221,7 @@ export function SignInForm() {
     formData.append("name", e.target.name.value)
     formData.append("image", e.target.image.files[0])
 
-    const res = await fetch("http://localhost:80/api/v2/signin",{
+    const res = await fetch("/api/v2/signin",{
         method: "POST",
         body: formData
     })
@@ -232,7 +232,7 @@ export function SignInForm() {
 
     //try to log in 
     //send name and tell server if you found it get the account bruh and give me a cookie to use
-    const resp = await fetch("http://localhost:80/api/v2/login", {
+    const resp = await fetch("/api/v2/login", {
         method: "POST",
         credentials: "include",//accept cookies
         headers: {
