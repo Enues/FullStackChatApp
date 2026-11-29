@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { User } from 'lucide-react';
 import SubmitButton from "./submitButton";
 import { useNavigate } from "react-router-dom";
+import { apiUrl } from "@/lib/api";
 
 // Vertex shader source code
 const vertexSmokeySource = `
@@ -212,10 +213,10 @@ export function LoginForm() {
     setName(event.target.value)
   }
 
-  const submit = async (e) => {
+  const submit = async () => {
   
 
-        const resp = await fetch("/api/v2/login", {
+        const resp = await fetch(apiUrl("/api/v2/login"), {
             method: "POST",
             credentials: "include",//accept cookies
             headers: {

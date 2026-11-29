@@ -4,6 +4,7 @@ import { RoomContext, RoomMessagesAndMemmbersContext } from "@/context/roomConte
 import { ChatInput } from "./chat-input";
 import { useEffect } from "react";
 import { useRef } from "react";
+import { webSocketUrl } from "@/lib/api";
 
 export function MainChatArea(){
 
@@ -12,27 +13,28 @@ export function MainChatArea(){
     const {roomId} = useContext(RoomContext)
     //join room with cookie and room id
     useEffect(() =>{
-        // const url = new URL("ws://localhost:80/api/v1/chat")
-        // url.searchParams.set("room_id", roomId)
-        // const ws = new WebSocket(url);
-        // setWebSocket(ws);
-        // ws.onmessage = (msg) => console.log(msg.data);
-        // ws.onopen = () => ws.send(JSON.stringify({msg: "bruh"}));
-
-        const messagesUrl = new URL("ws://localhost:80/api/v1/chat");
+        const messagesUrl = new URL(webSocketUrl("/api/v1/chat"));
         messagesUrl.searchParams.set("room_id" , roomId);
-        messagesWebSocket.current = new WebSocket(messagesUrl);
+        const socket = new WebSocket(messagesUrl);
+        messagesWebSocket.current = socket;
 
-        messagesWebSocket.current.onmessage = (msg) => {
+        socket.onmessage = (msg) => {
             const data = JSON.parse(msg.data);
             setChatMessages(prev => [...prev , {
                                                 message:data.message,
                                                 name:data.name,
                                                 pfp:data.pfp,
                                                 key:crypto.randomUUID()}])
-        } 
+        }
 
-    }, [])
+        return () => {
+            socket.onmessage = null;
+            socket.close();
+            if (messagesWebSocket.current === socket) {
+                messagesWebSocket.current = null;
+            }
+        };
+    }, [roomId, setChatMessages])
 
     return(
         <div className="flex flex-col justify-between w-full h-[95vh] bg-gradient-to-b from-[#313338] via-gray-[#202124] to-[#313338] ">

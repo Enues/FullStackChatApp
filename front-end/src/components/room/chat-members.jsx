@@ -3,6 +3,7 @@ import { useContext } from "react"
 import { ChatMemberBox } from "./chat-member-box"
 import { useEffect } from "react"
 import { useRef } from "react"
+import { webSocketUrl } from "@/lib/api"
 
 export function ChatMembers(){
 
@@ -12,23 +13,24 @@ export function ChatMembers(){
 
     //join room with cookie and room id
     useEffect(() =>{
-        // const url = new URL("ws://localhost:80/api/v1/chat")
-        // url.searchParams.set("room_id", roomId)
-        // const ws = new WebSocket(url);
-        // setWebSocket(ws);
-        // ws.onmessage = (msg) => console.log(msg.data);
-        // ws.onopen = () => ws.send(JSON.stringify({msg: "bruh"}));
-
-        const membersUrl = new URL("ws://localhost:80/api/v1/chat/members");
+        const membersUrl = new URL(webSocketUrl("/api/v1/chat/members"));
         membersUrl.searchParams.set("room_id" , roomId);
-        membersWebSocket.current = new WebSocket(membersUrl);
-        membersWebSocket.current.onmessage = (msg) =>{
+        const socket = new WebSocket(membersUrl);
+        membersWebSocket.current = socket;
+        socket.onmessage = (msg) =>{
             const data = JSON.parse(msg.data);
 
             setRoomMembers(data.members)
-        } 
+        }
 
-    }, [])
+        return () => {
+            socket.onmessage = null;
+            socket.close();
+            if (membersWebSocket.current === socket) {
+                membersWebSocket.current = null;
+            }
+        };
+    }, [roomId, setRoomMembers])
 
     return (
         <div className="h-full w-[16rem] b-l b-black b-solid flex flex-col text-white border-l border-black

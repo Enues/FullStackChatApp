@@ -3,6 +3,7 @@ package main
 import (
 	"chatApp/database"
 	"chatApp/handlers"
+	"chatApp/origin"
 	"net/http"
 
 	_ "github.com/lib/pq"
@@ -43,18 +44,15 @@ func main() {
 	//new LogIn api
 	mux.HandleFunc("POST /api/v2/login", handlers.NewLogIn)
 
-	http.ListenAndServe(":5000", corsMiddleware(mux))
+	http.ListenAndServe(":5000", sameOriginMiddleware(mux))
 
 }
-func corsMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "http://localhost:5000")
-		w.Header().Set("Access-Control-Allow-Credentials", "true")
-		w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
-		if r.Method == "OPTIONS" {
-			w.WriteHeader(http.StatusOK)
+func sameOriginMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestOrigin := r.Header.Get("Origin")
+		if requestOrigin != "" && !origin.IsAllowed(requestOrigin, r, nil) {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
 			return
 		}
 

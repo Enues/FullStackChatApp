@@ -15,9 +15,6 @@ export default defineConfig({
     outDir: '../back-end/static/app',
     emptyOutDir: true,
   },
-  server: {
-  	port: 5000,
-  },
   resolve:{
     alias: {
       "@": path.resolve(__dirname, "./src")

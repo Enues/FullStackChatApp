@@ -4,3 +4,8 @@
 !.dev.vars.example
 .env*
 !.env.example
+
+# Local-only AI agent instructions
+/AGENTS.md
+
+.junie

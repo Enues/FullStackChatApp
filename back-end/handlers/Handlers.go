@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"chatApp/origin"
 	"chatApp/repository"
 	"chatApp/services"
 	"encoding/json"
@@ -20,7 +21,15 @@ const (
 	messageBufferSize = 256
 )
 
-var upgrader = &websocket.Upgrader{ReadBufferSize: socketBufferSize, WriteBufferSize: messageBufferSize}
+var upgrader = &websocket.Upgrader{
+	ReadBufferSize:  socketBufferSize,
+	WriteBufferSize: messageBufferSize,
+	CheckOrigin:     checkWebSocketOrigin,
+}
+
+func checkWebSocketOrigin(r *http.Request) bool {
+	return origin.IsAllowed(r.Header.Get("Origin"), r, nil)
+}
 
 // sessions
 var sessions = make(map[string]*repository.User)

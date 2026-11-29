@@ -1,11 +1,12 @@
 import { ArrowRight } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { apiUrl } from "@/lib/api";
 
 export default function SubmitButton({name}){
     const navigate = useNavigate();
 
     async function logIn() {
-        const resp = await fetch("/api/v2/login", {
+        const resp = await fetch(apiUrl("/api/v2/login"), {
             method: "POST",
             credentials: "include",//accept cookies
             headers: {

@@ -1,12 +1,12 @@
 "use client";
 
-import temp from "./../assets/hero.png"
 import { motion } from "framer-motion";
 import { Button } from "./button";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useContext } from "react";
 import { RoomContext } from "@/context/roomContext";
+import { apiUrl } from "@/lib/api";
 
 function FloatingPaths({
     position
@@ -46,7 +46,7 @@ function FloatingPaths({
                             pathOffset: [0, 1, 0],
                         }}
                         transition={{
-                            duration: 20 + Math.random() * 10,
+                            duration: path.duration,
                             repeat: Number.POSITIVE_INFINITY,
                             ease: "linear",
                         }} />
@@ -76,7 +76,7 @@ export function BackgroundPaths( {title = "Background Paths"} ) {
     }
     
     const createRoom = async () => {
-        fetch("/api/v1/room",{
+        fetch(apiUrl("/api/v1/room"),{
             credentials: "include",
         })
         .then(resp => resp.json())

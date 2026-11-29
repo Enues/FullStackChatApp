@@ -2,6 +2,7 @@
 import { useNavigate } from 'react-router-dom'
 import { SmokeyBackground,LoginForm } from '../components/login-form'
 import { useEffect } from 'react'
+import { apiUrl } from '@/lib/api'
 
 export default function LoginPage(){
 
@@ -9,14 +10,14 @@ export default function LoginPage(){
 
     //once it completed do this
     useEffect(() => {
-        fetch("/api/v1/auth" ,{
+        fetch(apiUrl("/api/v1/auth") ,{
                 credentials: "include"
             }
         ).then(resp => {
             if (resp.status === 202)  navigate("/chat") 
         })
     }
-    , [])
+    , [navigate])
 
 
     return(

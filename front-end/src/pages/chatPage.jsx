@@ -3,6 +3,7 @@ import { RoomContext } from "@/context/roomContext"
 import { useContext } from "react"
 import { useEffect } from "react"
 import { useState } from "react"
+import { apiUrl } from "@/lib/api"
 
 export default function ChatPage(){
     //get user data you must be logged in lol else idk man
@@ -12,7 +13,7 @@ export default function ChatPage(){
     console.log(pfp)
     useEffect(() => {
         console.log("test of fetching in ChatPage")
-        fetch("/api/v1/user" , {
+        fetch(apiUrl("/api/v1/user") , {
             method: "GET",
             credentials: "include"
         })
@@ -28,7 +29,7 @@ export default function ChatPage(){
             }
             
         })//check it not null
-    }, [])
+    }, [setName, setPfp])
 
     //add switch mod to light or dark
     return (

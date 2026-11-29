@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useState } from "react";
 import { Navigate, Outlet } from "react-router-dom";
+import { apiUrl } from "@/lib/api";
 
 
 export default function Auth(){
@@ -9,7 +10,7 @@ export default function Auth(){
     
     //run once rendering finished
     useEffect(() => {
-        fetch("/api/v1/auth" , {
+        fetch(apiUrl("/api/v1/auth") , {
             credentials: "include"
         })
         .then(resp => {
