@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 
 	"github.com/gorilla/websocket"
 )
@@ -19,6 +21,7 @@ import (
 const (
 	socketBufferSize  = 1024
 	messageBufferSize = 256
+	clientSendBuffer  = 64
 )
 
 var upgrader = &websocket.Upgrader{
@@ -31,110 +34,146 @@ func checkWebSocketOrigin(r *http.Request) bool {
 	return origin.IsAllowed(r.Header.Get("Origin"), r, nil)
 }
 
-// sessions
-var sessions = make(map[string]*repository.User)
+// --- Thread-safe session and room stores ---
 
-// rooms
-var rooms = make(map[string]*repository.Room)
+var (
+	sessions   = make(map[string]*repository.User)
+	sessionsMu sync.RWMutex
 
-// serve website files
+	rooms   = make(map[string]*repository.Room)
+	roomsMu sync.RWMutex
+)
+
+func getSession(sessionID string) (*repository.User, bool) {
+	sessionsMu.RLock()
+	defer sessionsMu.RUnlock()
+	u, ok := sessions[sessionID]
+	return u, ok
+}
+
+func setSession(sessionID string, user *repository.User) {
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	sessions[sessionID] = user
+}
+
+func getRoom(roomID string) (*repository.Room, bool) {
+	roomsMu.RLock()
+	defer roomsMu.RUnlock()
+	r, ok := rooms[roomID]
+	return r, ok
+}
+
+func setRoom(roomID string, room *repository.Room) {
+	roomsMu.Lock()
+	defer roomsMu.Unlock()
+	rooms[roomID] = room
+}
+
+// --- Handlers ---
+
+// Spa serves the built frontend SPA files.
 func Spa(w http.ResponseWriter, r *http.Request) {
-
 	requestedData := filepath.Join("static/app", r.URL.Path)
 
-	_, err := os.Stat(requestedData)
+	info, err := os.Stat(requestedData)
 
-	//there is no file such that
-	if err != nil {
+	// If file doesn't exist or is a directory, serve index.html for SPA routing.
+	if err != nil || info.IsDir() {
 		http.ServeFile(w, r, filepath.Join("static/app/index.html"))
 		return
 	}
 
-	// if there is a file return it
 	http.ServeFile(w, r, requestedData)
-
 }
 
-// verify if user is logged int
+// Auth verifies if a user is logged in.
 func Auth(w http.ResponseWriter, r *http.Request) {
-
-	fmt.Println("authentication started")
 	cookie, err := r.Cookie("session_id")
-
-	fmt.Println("cookie is ", cookie)
-	fmt.Println("user sessions are ", sessions)
 	if err != nil {
-		fmt.Println("authentication failed")
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 
-	if _, ok := sessions[cookie.Value]; ok {
-		fmt.Println("authentication succeded")
+	if _, ok := getSession(cookie.Value); ok {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 
-	fmt.Println("authentication failed")
 	w.WriteHeader(http.StatusNotAcceptable)
-
 }
 
+// CreateRoom creates a new chat room (requires authentication).
 func CreateRoom(w http.ResponseWriter, r *http.Request) {
-	fmt.Println("user who should be authentificated is requesting to create a room ")
-	var currentRoom *repository.Room = repository.CreateRoom()
-	var currentRoomId string = strconv.FormatInt(currentRoom.Id, 10)
+	cookie, err := r.Cookie("session_id")
+	if err != nil {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 
-	rooms[currentRoomId] = currentRoom
+	if _, ok := getSession(cookie.Value); !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	currentRoom := repository.CreateRoom()
+	currentRoomId := strconv.FormatInt(currentRoom.Id, 10)
+
+	setRoom(currentRoomId, currentRoom)
 
 	w.Header().Set("Content-Type", "application/json")
-
-	w.Write([]byte(`{"room_id":"` + currentRoomId + `"}`))
-	fmt.Println("room has been served ")
+	json.NewEncoder(w).Encode(map[string]string{"room_id": currentRoomId})
+	fmt.Println("room has been served")
 }
 
-// return user data
+// UserData returns the authenticated user's name and profile picture.
 func UserData(w http.ResponseWriter, r *http.Request) {
-
-	fmt.Println("user has just demanded his data")
 	cookie, err := r.Cookie("session_id")
 	if err != nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 
-	user, ok := sessions[cookie.Value]
+	user, ok := getSession(cookie.Value)
 	if !ok {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	//now it returns userName and pfp
-	w.Write([]byte(`{"name":"` + user.Name + `" , "pfp": "` + user.Pfp + `"}`))
-	fmt.Println("user has recieved his user name ", user.Name, " and user picture ", user.Pfp)
+	json.NewEncoder(w).Encode(map[string]string{
+		"name": user.Name,
+		"pfp":  user.Pfp,
+	})
 }
 
-// create user
+// LogIn creates a temporary user session (v1 — no database, no sign-up required).
 func LogIn(w http.ResponseWriter, r *http.Request) {
-
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	var jsonBody map[string]string
-	json.Unmarshal(body, &jsonBody)
+	if err := json.Unmarshal(body, &jsonBody); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	name := strings.TrimSpace(jsonBody["name"])
+	if name == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 
 	newUser := repository.CreateUser()
-	newUser.Name = jsonBody["name"]
+	newUser.Name = name
 
 	session_id := repository.CreateSession()
+	setSession(session_id, newUser)
 
-	sessions[session_id] = newUser
+	fmt.Println("new user has been added", newUser.Name)
 
-	fmt.Println("new user has been added ", newUser.Name)
-
-	//we got the name
 	cookie := &http.Cookie{
 		Name:  "session_id",
 		Value: session_id,
@@ -145,195 +184,174 @@ func LogIn(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("ok"))
 }
 
+// JoinRoom upgrades to a WebSocket for chat messaging in a room.
 func JoinRoom(w http.ResponseWriter, r *http.Request) {
-	//user should be authorized or else they will be redirected to the main room
-	//without it they cant join no user lol
 	cookie, err := r.Cookie("session_id")
-
 	if err != nil {
 		fmt.Println("no cookie user failed to join room")
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 
-	user, ok := sessions[cookie.Value]
-
+	user, ok := getSession(cookie.Value)
 	if !ok {
 		fmt.Println("user not available fake cookie")
 		w.WriteHeader(http.StatusNotAcceptable)
 		return
 	}
 
-	//now get the room id from user
 	roomId := r.URL.Query().Get("room_id")
-	//now we get the room id
-
 	if roomId == "" {
-		fmt.Println("user tried sneak and put an empty id lol  ")
+		fmt.Println("user tried sneak and put an empty id lol")
 		w.WriteHeader(http.StatusNotAcceptable)
 		return
 	}
 
-	//check if there is a room
-	currentRoom, ok := rooms[roomId]
-
+	currentRoom, ok := getRoom(roomId)
 	if !ok {
-		fmt.Println("room not available fake code room is ", roomId)
+		fmt.Println("room not available fake code room is", roomId)
 		w.WriteHeader(http.StatusNotAcceptable)
 		return
 	}
-
-	// whenever somebody logs into the room create a websocket with them
-	// add user to room
-	// let new users write their messages
-	// and let users read what is in the channel
-	//user added to room
 
 	socket, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		//bad kills system
-		// log.Fatal("while serving http : ", err)
-		log.Println("while serving http : ", err)
+		log.Println("while serving http:", err)
 		return
 	}
 
-	defer socket.Close()
-	user.Socket = socket
-	user.URoom = currentRoom
-	//add new user
-	currentRoom.Join <- user
+	// Create a per-connection ChatClient so multiple tabs don't share state.
+	client := &repository.ChatClient{
+		User: user,
+		Send: make(chan []byte, clientSendBuffer),
+		Room: currentRoom,
+	}
 
-	//when user disconnects just kick him out of the room lol
-	defer func() { currentRoom.Leave <- user }()
+	currentRoom.JoinChat <- client
 
-	//let user check his email and write messages in his window
-	go user.Write()
-
-	//read messages by user and send them to room
-	user.Read()
-
+	// WritePump runs in its own goroutine; ReadPump blocks this goroutine.
+	go repository.ChatWritePump(client, socket)
+	repository.ChatReadPump(client, socket)
 }
 
+// GetUsers upgrades to a WebSocket that receives room member list updates.
 func GetUsers(w http.ResponseWriter, r *http.Request) {
-
 	cookie, err := r.Cookie("session_id")
-
 	if err != nil {
 		fmt.Println("no cookie user failed to join room")
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 
-	user, ok := sessions[cookie.Value]
-
+	user, ok := getSession(cookie.Value)
 	if !ok {
 		fmt.Println("user not available fake cookie")
 		w.WriteHeader(http.StatusNotAcceptable)
 		return
 	}
 
-	//no need to authentify
-	//now get the room id from user
 	roomId := r.URL.Query().Get("room_id")
-	//now we get the room id
-
 	if roomId == "" {
-		fmt.Println("user tried sneak and put an empty id lol  ")
+		fmt.Println("user tried sneak and put an empty id lol")
 		w.WriteHeader(http.StatusNotAcceptable)
 		return
 	}
 
-	//check if there is a room
-	currentRoom, ok := rooms[roomId]
-
+	currentRoom, ok := getRoom(roomId)
 	if !ok {
-		fmt.Println("room not available fake code room is ", roomId)
+		fmt.Println("room not available fake code room is", roomId)
 		w.WriteHeader(http.StatusNotAcceptable)
 		return
 	}
 
-	//transform it into a websocket connection
 	socket, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		//bad kills system
-		// log.Fatal("while serving http : ", err)
-		log.Println("while serving http : ", err)
+		log.Println("while serving http:", err)
 		return
 	}
 
-	//when user disconnects just kick him out of the room lol
-	defer socket.Close()
-	//let user check his email and write messages in his window
+	// Create a per-connection MemberClient.
+	client := &repository.MemberClient{
+		User: user,
+		Send: make(chan []byte, clientSendBuffer),
+		Room: currentRoom,
+	}
 
-	//give user his new socket
-	user.MemberSocket = socket
+	currentRoom.JoinMembers <- client
 
-	go user.RunMemberDetector()
-	//if there is room
-	currentRoom.AlertUsers()
-	// socket.WriteMessage(websocket.TextMessage, currentRoom.UsersToJSON())
-
+	// WritePump runs in its own goroutine; ReadPump blocks this goroutine.
+	go repository.MemberWritePump(client, socket)
+	repository.MemberReadPump(client, socket)
 }
 
+// NewSignIn handles POST /api/v2/signin (register with name + profile image).
 func NewSignIn(w http.ResponseWriter, r *http.Request) {
-
-	//translate what you recieved in the form
 	err := r.ParseMultipartForm(10 << 20)
-
 	if err != nil {
 		fmt.Println("[NewSignIn]failed to load the file and user name")
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
-	name := r.FormValue("name")
-	file, _, err := r.FormFile("image")
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" {
+		fmt.Println("[NewSignIn]empty name")
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 
+	file, _, err := r.FormFile("image")
 	if err != nil {
-		fmt.Println("[NewSignIn]failed to load the file ")
+		fmt.Println("[NewSignIn]failed to load the file")
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
 	defer file.Close()
 
 	res := services.SignInNewUser(name, &file)
-	if res == false {
+	if !res {
 		fmt.Println("[NewSignIn]user already exists (i hope this is the error)")
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
 
-	fmt.Println("[NewSignIn]user signed in sccessfully")
+	fmt.Println("[NewSignIn]user signed in successfully")
 	w.WriteHeader(http.StatusOK)
 }
 
+// NewLogIn handles POST /api/v2/login (login with name, requires prior sign-up).
 func NewLogIn(w http.ResponseWriter, r *http.Request) {
-
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	var jsonBody map[string]string
-	json.Unmarshal(body, &jsonBody)
+	if err := json.Unmarshal(body, &jsonBody); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	name := strings.TrimSpace(jsonBody["name"])
+	if name == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 
 	newUser := repository.CreateUser()
-	//get username
-	userData := services.VerifyIfUserIsSignedUp(jsonBody["name"])
+	userData := services.VerifyIfUserIsSignedUp(name)
 	if userData == nil {
-		fmt.Println("[NewLogIn] user doesn't exist ")
+		fmt.Println("[NewLogIn] user doesn't exist")
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	newUser.Name = userData.Name
 	newUser.Pfp = userData.Pfp
 
-	//create session and add user in the session
 	session_id := repository.CreateSession()
-	sessions[session_id] = newUser
+	setSession(session_id, newUser)
 
-	fmt.Println("new user has been added ", newUser.Name, " user pfp is ", newUser.Pfp)
+	fmt.Println("new user has been added", newUser.Name, "user pfp is", newUser.Pfp)
 
-	//we got the name
-	//cookie works evreywhere
 	cookie := &http.Cookie{
 		Name:  "session_id",
 		Value: session_id,
@@ -342,5 +360,4 @@ func NewLogIn(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, cookie)
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("ok"))
-
 }

@@ -1,4 +1,4 @@
-import {  RoomContext, RoomMessagesAndMemmbersContext } from "@/context/roomContext"
+import { RoomContext, RoomMessagesAndMemmbersContext } from "@/context/roomContext"
 import { useContext } from "react"
 import { ChatMemberBox } from "./chat-member-box"
 import { useEffect } from "react"
@@ -13,20 +13,52 @@ export function ChatMembers(){
 
     //join room with cookie and room id
     useEffect(() =>{
-        const membersUrl = new URL(webSocketUrl("/api/v1/chat/members"));
-        membersUrl.searchParams.set("room_id" , roomId);
-        const socket = new WebSocket(membersUrl);
-        membersWebSocket.current = socket;
-        socket.onmessage = (msg) =>{
-            const data = JSON.parse(msg.data);
+        // Guard: if no room ID, don't try to connect.
+        if (!roomId) return;
 
-            setRoomMembers(data.members)
+        let reconnectTimer = null;
+        let reconnectAttempt = 0;
+        let unmounted = false;
+
+        function connect() {
+            if (unmounted) return;
+
+            const membersUrl = new URL(webSocketUrl("/api/v1/chat/members"));
+            membersUrl.searchParams.set("room_id", roomId);
+            const socket = new WebSocket(membersUrl);
+            membersWebSocket.current = socket;
+
+            socket.onopen = () => {
+                reconnectAttempt = 0;
+            };
+
+            socket.onmessage = (msg) =>{
+                const data = JSON.parse(msg.data);
+                setRoomMembers(Array.isArray(data.members) ? data.members : []);
+            };
+
+            socket.onerror = (err) => {
+                console.error("Members WebSocket error:", err);
+            };
+
+            socket.onclose = () => {
+                if (unmounted) return;
+                const delay = Math.min(1000 * Math.pow(2, reconnectAttempt), 30000);
+                reconnectAttempt++;
+                reconnectTimer = setTimeout(connect, delay);
+            };
         }
 
+        connect();
+
         return () => {
-            socket.onmessage = null;
-            socket.close();
-            if (membersWebSocket.current === socket) {
+            unmounted = true;
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            if (membersWebSocket.current) {
+                membersWebSocket.current.onmessage = null;
+                membersWebSocket.current.onclose = null;
+                membersWebSocket.current.onerror = null;
+                membersWebSocket.current.close();
                 membersWebSocket.current = null;
             }
         };
@@ -38,8 +70,7 @@ export function ChatMembers(){
             <span className="mb-9 border-b border-black pb-4">Chat Members Are </span>
             {
                 roomMembers.map((roomMember) => {
-                    return (<ChatMemberBox roomMember={roomMember}/>
-
+                    return (<ChatMemberBox key={roomMember.id ?? roomMember.name} roomMember={roomMember}/>
                     )})}
         </div>
     )

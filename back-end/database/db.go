@@ -17,17 +17,17 @@ func createDBConnection() {
 	db, err = sql.Open("postgres", config.Dsn)
 
 	if err != nil {
-
-		fmt.Println("failed to open connection with the databse ")
+		fmt.Println("failed to open connection with the database")
+		db = nil
 		return
 	}
 
 	if err = db.Ping(); err != nil {
-
 		fmt.Println("failed to connect to the database")
+		db.Close()
+		db = nil
 		return
 	}
-
 }
 
 func GetDBConnection() *sql.DB {

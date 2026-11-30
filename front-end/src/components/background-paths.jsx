@@ -79,16 +79,24 @@ export function BackgroundPaths( {title = "Background Paths"} ) {
         fetch(apiUrl("/api/v1/room"),{
             credentials: "include",
         })
-        .then(resp => resp.json())
+        .then(resp => {
+            if (!resp.ok) throw new Error("Failed to create room");
+            return resp.json();
+        })
         .then(data => {
             console.log(data)
             setRoomId(data.room_id)
+            // Persist roomId in sessionStorage so page refresh preserves it.
+            sessionStorage.setItem("room_id", data.room_id)
             navigate("/chat/room")
-        });
+        })
+        .catch(err => console.error("createRoom error:", err));
     }
 
     const joinRoom = () => {
         if (roomId != ""){
+            // Persist roomId in sessionStorage so page refresh preserves it.
+            sessionStorage.setItem("room_id", roomId)
             navigate("/chat/room")
         }
     }

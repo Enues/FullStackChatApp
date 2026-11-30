@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { User } from 'lucide-react';
 import SubmitButton from "./submitButton";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Link } from "react-router-dom";
 import { apiUrl } from "@/lib/api";
 
 // Vertex shader source code
@@ -213,8 +213,10 @@ export function LoginForm() {
     setName(event.target.value)
   }
 
-  const submit = async () => {
-  
+  const submit = async (e) => {
+    e.preventDefault();
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
 
         const resp = await fetch(apiUrl("/api/v2/login"), {
             method: "POST",
@@ -259,7 +261,7 @@ export function LoginForm() {
           </div>
         </form>
         <div className="flex items-center justify-between">
-          <a href="/signin" className="text-xs text-gray-300 hover:text-white transition">Sign In</a>
+          <Link to="/signin" className="text-xs text-gray-300 hover:text-white transition">Sign In</Link>
         </div>
         {/* Password Input with Animated Label */}
         {/* <div className="relative z-0">
