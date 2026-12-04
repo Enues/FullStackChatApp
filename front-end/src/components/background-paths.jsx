@@ -58,46 +58,86 @@ function FloatingPaths({
 
 export function BackgroundPaths( {title = "Background Paths"} ) {
 
-    const words = title.split("");
+    const words = title.split(" ");
     
     const navigate = useNavigate()
     const [showInput, setShowInput] = useState(false);
-    const {roomId , setRoomId} = useContext(RoomContext)
+    const [roomInput, setRoomInput] = useState("");
+    const [error, setError] = useState("");
+    const { setRoomId } = useContext(RoomContext)
 
     const expand = () => {
         if(showInput){
             joinRoom()
+            return
         }
+        setError("");
         setShowInput(true);
     }
     
     const writeId = (event) =>{
-        setRoomId(event.target.value)
+        setRoomInput(event.target.value)
+        if (error) setError("");
     }
     
     const createRoom = async () => {
-        fetch(apiUrl("/api/v1/room"),{
-            credentials: "include",
-        })
-        .then(resp => {
-            if (!resp.ok) throw new Error("Failed to create room");
-            return resp.json();
-        })
-        .then(data => {
-            console.log(data)
+        setError("");
+        try {
+            const resp = await fetch(apiUrl("/api/v1/room"),{
+                credentials: "include",
+            });
+            if (resp.status === 401) {
+                navigate("/", { replace: true });
+                return;
+            }
+            if (!resp.ok) {
+                setError("Failed to create a room. Please try again.");
+                return;
+            }
+            const data = await resp.json();
             setRoomId(data.room_id)
-            // Persist roomId in sessionStorage so page refresh preserves it.
-            sessionStorage.setItem("room_id", data.room_id)
+            try {
+                sessionStorage.setItem("room_id", data.room_id)
+            } catch {
+                // ignore storage errors
+            }
             navigate("/chat/room")
-        })
-        .catch(err => console.error("createRoom error:", err));
+        } catch (err) {
+            console.error("createRoom error:", err);
+            setError("Unable to reach the server.");
+        }
     }
 
-    const joinRoom = () => {
-        if (roomId != ""){
-            // Persist roomId in sessionStorage so page refresh preserves it.
-            sessionStorage.setItem("room_id", roomId)
-            navigate("/chat/room")
+    const joinRoom = async () => {
+        const trimmed = roomInput.trim();
+        if (!trimmed) {
+            setError("Please enter a room code.");
+            return;
+        }
+
+        setError("");
+        try {
+            const checkUrl = new URL(apiUrl("/api/v1/room/exists"));
+            checkUrl.searchParams.set("room_id", trimmed);
+            const resp = await fetch(checkUrl, { credentials: "include" });
+            if (resp.status === 401) {
+                navigate("/", { replace: true });
+                return;
+            }
+            if (!resp.ok) {
+                setError("Room not found. Check the room code and try again.");
+                return;
+            }
+
+            setRoomId(trimmed);
+            try {
+                sessionStorage.setItem("room_id", trimmed);
+            } catch {
+                // ignore storage errors
+            }
+            navigate("/chat/room");
+        } catch {
+            setError("Unable to reach the server.");
         }
     }
 
@@ -193,12 +233,23 @@ export function BackgroundPaths( {title = "Background Paths"} ) {
                                 animate={{ opacity: 1, scale: 1 }}
                                 exit={{ opacity: 0, scale: 0.95 }}
                                 onChange={writeId}
-                                value={roomId}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        joinRoom();
+                                    }
+                                }}
+                                value={roomInput}
                                 transition={{ duration: 0.2 }}
                                 type="text"
                                 placeholder="Enter room code"
                                 className="px-6 py-3 bg-neutral-900 text-white rounded-lg border border-white/20 focus:outline-none focus:ring-2 focus:ring-cyan-200/50 placeholder-white/40"
                             />
+                        )}
+                        {error && (
+                            <p className="text-sm text-red-400 bg-red-950/60 border border-red-400/40 rounded-lg px-4 py-2">
+                                {error}
+                            </p>
                         )}
                     </div>
                 </motion.div>

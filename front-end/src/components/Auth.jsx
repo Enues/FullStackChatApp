@@ -1,33 +1,70 @@
-import { useEffect } from "react";
-import { useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Navigate, Outlet } from "react-router-dom";
 import { apiUrl } from "@/lib/api";
+import { RoomContext } from "@/context/roomContext";
 
+export default function Auth() {
+    const [status, setStatus] = useState("checking");
+    const { setName, setPfp } = useContext(RoomContext);
 
-export default function Auth(){
-   
-    const [status , setStatus] = useState("checking")
-    
-    //run once rendering finished
     useEffect(() => {
-        fetch(apiUrl("/api/v1/auth") , {
-            credentials: "include"
-        })
-        .then(resp => {
-            console.log("authentication completed " , resp.status)    
-            resp.status === 202 ? setStatus("yes") : setStatus("no")
-        })
-        .catch(() => setStatus("no"))
-    } , [])
+        let cancelled = false;
 
+        async function checkAuthAndLoadUser() {
+            try {
+                const resp = await fetch(apiUrl("/api/v1/auth"), {
+                    credentials: "include",
+                });
+                if (cancelled) return;
 
+                if (resp.status !== 202) {
+                    setStatus("no");
+                    return;
+                }
 
-    //render loading while we are searchign the user
-    if (status === "checking"){return <p>Loading .. </p>}
-    //if there is no user go to navigate 
-    if (status === "no"){return <Navigate to="/"/>}
+                // Hydrate user profile so direct loads or refreshes on /chat/room have name & pfp.
+                const userResp = await fetch(apiUrl("/api/v1/user"), {
+                    method: "GET",
+                    credentials: "include",
+                });
+                if (cancelled) return;
 
-    //if there is a user you have been authenticated
-    //do what childrent will do 
-    return <Outlet/>
+                if (userResp.ok) {
+                    const data = await userResp.json();
+                    if (data.name != null) {
+                        setName(data.name);
+                    }
+                    if (data.pfp != null) {
+                        setPfp(data.pfp);
+                    }
+                }
+
+                setStatus("yes");
+            } catch {
+                if (!cancelled) {
+                    setStatus("no");
+                }
+            }
+        }
+
+        checkAuthAndLoadUser();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [setName, setPfp]);
+
+    if (status === "checking") {
+        return (
+            <div className="flex h-screen w-screen items-center justify-center bg-neutral-950 text-white">
+                <p>Loading...</p>
+            </div>
+        );
+    }
+
+    if (status === "no") {
+        return <Navigate to="/" replace />;
+    }
+
+    return <Outlet />;
 }

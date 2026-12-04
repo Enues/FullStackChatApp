@@ -1,23 +1,26 @@
 import { ChatMessages } from "./chat-messages";
-import { useContext } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { RoomContext, RoomMessagesAndMemmbersContext } from "@/context/roomContext";
 import { ChatInput } from "./chat-input";
-import { useEffect } from "react";
-import { useRef } from "react";
-import { webSocketUrl } from "@/lib/api";
+import { apiUrl, webSocketUrl } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
 
-export function MainChatArea(){
+function generateMessageId() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+    }
+    return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
 
-    const messagesWebSocket = useRef(null)
-    const {chatMessages, setChatMessages} = useContext(RoomMessagesAndMemmbersContext)
-    const {roomId} = useContext(RoomContext)
-    const navigate = useNavigate()
+export function MainChatArea() {
+    const messagesWebSocket = useRef(null);
+    const { chatMessages, setChatMessages } = useContext(RoomMessagesAndMemmbersContext);
+    const { roomId, setRoomId } = useContext(RoomContext);
+    const navigate = useNavigate();
 
-    //join room with cookie and room id
-    useEffect(() =>{
-        // Guard: if no room ID, redirect back to chat lobby.
+    // Join room with cookie and room id.
+    useEffect(() => {
         if (!roomId) {
             navigate("/chat", { replace: true });
             return;
@@ -26,6 +29,39 @@ export function MainChatArea(){
         let reconnectTimer = null;
         let reconnectAttempt = 0;
         let unmounted = false;
+
+        async function scheduleReconnectOrRedirect() {
+            if (unmounted) return;
+
+            try {
+                const checkUrl = new URL(apiUrl("/api/v1/room/exists"));
+                checkUrl.searchParams.set("room_id", roomId);
+                const resp = await fetch(checkUrl, { credentials: "include" });
+                if (unmounted) return;
+
+                if (resp.status === 401) {
+                    navigate("/", { replace: true });
+                    return;
+                }
+                if (resp.status === 404) {
+                    try {
+                        sessionStorage.removeItem("room_id");
+                    } catch {
+                        // ignore storage errors
+                    }
+                    setRoomId("");
+                    navigate("/chat", { replace: true });
+                    return;
+                }
+            } catch {
+                // Network temporarily down; fall through to backoff retry.
+            }
+
+            if (unmounted) return;
+            const delay = Math.min(1000 * Math.pow(2, reconnectAttempt), 30000);
+            reconnectAttempt++;
+            reconnectTimer = setTimeout(connect, delay);
+        }
 
         function connect() {
             if (unmounted) return;
@@ -40,14 +76,22 @@ export function MainChatArea(){
             };
 
             socket.onmessage = (msg) => {
-                const data = JSON.parse(msg.data);
-                setChatMessages(prev => [...prev, {
-                    message: data.message,
-                    name: data.name,
-                    pfp: data.pfp,
-                    timestamp: dayjs().format('HH:mm:ss'),
-                    key: crypto.randomUUID()
-                }]);
+                try {
+                    const data = JSON.parse(msg.data);
+                    if (!data || typeof data.message !== "string") return;
+                    setChatMessages((prev) => [
+                        ...prev,
+                        {
+                            message: data.message,
+                            name: data.name || "Unknown",
+                            pfp: data.pfp || "",
+                            timestamp: dayjs().format("HH:mm:ss"),
+                            key: generateMessageId(),
+                        },
+                    ]);
+                } catch (err) {
+                    console.error("Failed to parse chat message:", err);
+                }
             };
 
             socket.onerror = (err) => {
@@ -56,10 +100,7 @@ export function MainChatArea(){
 
             socket.onclose = () => {
                 if (unmounted) return;
-                // Bounded exponential backoff reconnection.
-                const delay = Math.min(1000 * Math.pow(2, reconnectAttempt), 30000);
-                reconnectAttempt++;
-                reconnectTimer = setTimeout(connect, delay);
+                scheduleReconnectOrRedirect();
             };
         }
 
@@ -76,14 +117,14 @@ export function MainChatArea(){
                 messagesWebSocket.current = null;
             }
         };
-    }, [roomId, setChatMessages, navigate])
+    }, [roomId, setRoomId, setChatMessages, navigate]);
 
-    return(
-        <div className="flex flex-col justify-between w-full h-[95vh] bg-gradient-to-b from-[#313338] via-gray-[#202124] to-[#313338] ">
-            <div className="flex-1 overflow-scroll">
-                <ChatMessages chatMessages={chatMessages}/>
+    return (
+        <div className="flex flex-col justify-between flex-1 min-w-0 h-full bg-gradient-to-b from-[#313338] via-[#202124] to-[#313338]">
+            <div className="flex-1 min-h-0 overflow-y-auto">
+                <ChatMessages chatMessages={chatMessages} />
             </div>
-                <ChatInput messagesWebSocket={messagesWebSocket}/>
+            <ChatInput messagesWebSocket={messagesWebSocket} />
         </div>
-    )
+    );
 }

@@ -8,9 +8,10 @@ import { apiUrl } from "@/lib/api"
 export default function ChatPage(){
     //get user data you must be logged in lol else idk man
     const [mode , setMode] = useState("dark")
-    const {name , setName , pfp ,setPfp} = useContext(RoomContext)
+    const {name , setName , setPfp} = useContext(RoomContext)
 
     useEffect(() => {
+        let cancelled = false
         fetch(apiUrl("/api/v1/user") , {
             method: "GET",
             credentials: "include"
@@ -20,16 +21,20 @@ export default function ChatPage(){
             return resp.json();
         })
         .then(data => {
-            if (data.name != null && data.name !== undefined){
+            if (cancelled) return;
+            if (data.name != null){
                 setName(data.name)
                 setMode("dark")
             }
-            if (data.pfp != null && data.pfp !== undefined){
-               setPfp(data.pfp)
+            if (data.pfp != null){
+                setPfp(data.pfp)
             }
-
         })
         .catch(err => console.error("ChatPage fetch error:", err))
+
+        return () => {
+            cancelled = true
+        }
     }, [setName, setPfp])
 
     //add switch mod to light or dark

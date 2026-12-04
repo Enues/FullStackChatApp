@@ -3,8 +3,9 @@ package database
 import (
 	"chatApp/config"
 	"database/sql"
-	"fmt"
+	"log"
 	"sync"
+	"time"
 
 	_ "github.com/lib/pq"
 )
@@ -17,13 +18,17 @@ func createDBConnection() {
 	db, err = sql.Open("postgres", config.Dsn)
 
 	if err != nil {
-		fmt.Println("failed to open connection with the database")
+		log.Printf("failed to open connection with the database: %v", err)
 		db = nil
 		return
 	}
 
+	db.SetMaxOpenConns(25)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(5 * time.Minute)
+
 	if err = db.Ping(); err != nil {
-		fmt.Println("failed to connect to the database")
+		log.Printf("failed to connect to the database: %v", err)
 		db.Close()
 		db = nil
 		return

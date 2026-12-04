@@ -5,6 +5,7 @@ import (
 	"chatApp/repository"
 	"chatApp/services"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -70,17 +71,85 @@ func setRoom(roomID string, room *repository.Room) {
 	rooms[roomID] = room
 }
 
+func isHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	if proto == "" {
+		return false
+	}
+	first := strings.TrimSpace(strings.Split(proto, ",")[0])
+	return strings.EqualFold(first, "https")
+}
+
+func newSessionCookie(r *http.Request, sessionID string) *http.Cookie {
+	return &http.Cookie{
+		Name:     "session_id",
+		Value:    sessionID,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   isHTTPS(r),
+	}
+}
+
 // --- Handlers ---
+
+// ServeUploads serves uploaded profile images without allowing directory listings or traversal.
+func ServeUploads(w http.ResponseWriter, r *http.Request) {
+	relPath := strings.TrimPrefix(r.URL.Path, "/uploads/")
+	if relPath == "" || strings.Contains(relPath, "/") || strings.Contains(relPath, "\\") || relPath == "." || relPath == ".." {
+		http.NotFound(w, r)
+		return
+	}
+
+	uploadsDir, err := filepath.Abs("./uploads")
+	if err != nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	targetPath := filepath.Join(uploadsDir, filepath.Clean(relPath))
+	if !strings.HasPrefix(targetPath, uploadsDir+string(filepath.Separator)) {
+		http.NotFound(w, r)
+		return
+	}
+
+	info, err := os.Stat(targetPath)
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeFile(w, r, targetPath)
+}
 
 // Spa serves the built frontend SPA files.
 func Spa(w http.ResponseWriter, r *http.Request) {
-	requestedData := filepath.Join("static/app", r.URL.Path)
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		http.NotFound(w, r)
+		return
+	}
+
+	staticDir, err := filepath.Abs("static/app")
+	if err != nil {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	cleanRel := strings.TrimPrefix(filepath.Clean("/"+r.URL.Path), "/")
+	requestedData := filepath.Join(staticDir, cleanRel)
+
+	if requestedData != staticDir && !strings.HasPrefix(requestedData, staticDir+string(filepath.Separator)) {
+		http.NotFound(w, r)
+		return
+	}
 
 	info, err := os.Stat(requestedData)
 
 	// If file doesn't exist or is a directory, serve index.html for SPA routing.
 	if err != nil || info.IsDir() {
-		http.ServeFile(w, r, filepath.Join("static/app/index.html"))
+		http.ServeFile(w, r, filepath.Join(staticDir, "index.html"))
 		return
 	}
 
@@ -119,11 +188,44 @@ func CreateRoom(w http.ResponseWriter, r *http.Request) {
 	currentRoom := repository.CreateRoom()
 	currentRoomId := strconv.FormatInt(currentRoom.Id, 10)
 
-	setRoom(currentRoomId, currentRoom)
+	roomsMu.Lock()
+	for _, exists := rooms[currentRoomId]; exists; _, exists = rooms[currentRoomId] {
+		currentRoom.Id++
+		currentRoomId = strconv.FormatInt(currentRoom.Id, 10)
+	}
+	rooms[currentRoomId] = currentRoom
+	roomsMu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"room_id": currentRoomId})
 	fmt.Println("room has been served")
+}
+
+// RoomExists checks if a room ID exists (requires authentication).
+func RoomExists(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie("session_id")
+	if err != nil {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	if _, ok := getSession(cookie.Value); !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	roomId := strings.TrimSpace(r.URL.Query().Get("room_id"))
+	if roomId == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	if _, ok := getRoom(roomId); !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
 }
 
 // UserData returns the authenticated user's name and profile picture.
@@ -149,6 +251,7 @@ func UserData(w http.ResponseWriter, r *http.Request) {
 
 // LogIn creates a temporary user session (v1 — no database, no sign-up required).
 func LogIn(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -174,12 +277,7 @@ func LogIn(w http.ResponseWriter, r *http.Request) {
 
 	fmt.Println("new user has been added", newUser.Name)
 
-	cookie := &http.Cookie{
-		Name:  "session_id",
-		Value: session_id,
-		Path:  "/",
-	}
-	http.SetCookie(w, cookie)
+	http.SetCookie(w, newSessionCookie(r, session_id))
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("ok"))
 }
@@ -200,7 +298,7 @@ func JoinRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	roomId := r.URL.Query().Get("room_id")
+	roomId := strings.TrimSpace(r.URL.Query().Get("room_id"))
 	if roomId == "" {
 		fmt.Println("user tried sneak and put an empty id lol")
 		w.WriteHeader(http.StatusNotAcceptable)
@@ -250,7 +348,7 @@ func GetUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	roomId := r.URL.Query().Get("room_id")
+	roomId := strings.TrimSpace(r.URL.Query().Get("room_id"))
 	if roomId == "" {
 		fmt.Println("user tried sneak and put an empty id lol")
 		w.WriteHeader(http.StatusNotAcceptable)
@@ -286,12 +384,19 @@ func GetUsers(w http.ResponseWriter, r *http.Request) {
 
 // NewSignIn handles POST /api/v2/signin (register with name + profile image).
 func NewSignIn(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 	err := r.ParseMultipartForm(10 << 20)
 	if err != nil {
-		fmt.Println("[NewSignIn]failed to load the file and user name")
+		fmt.Println("[NewSignIn]failed to load the file and user name:", err)
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
+
 	name := strings.TrimSpace(r.FormValue("name"))
 	if name == "" {
 		fmt.Println("[NewSignIn]empty name")
@@ -301,16 +406,24 @@ func NewSignIn(w http.ResponseWriter, r *http.Request) {
 
 	file, _, err := r.FormFile("image")
 	if err != nil {
-		fmt.Println("[NewSignIn]failed to load the file")
+		fmt.Println("[NewSignIn]failed to load the file:", err)
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
 	defer file.Close()
 
-	res := services.SignInNewUser(name, &file)
-	if !res {
-		fmt.Println("[NewSignIn]user already exists (i hope this is the error)")
-		w.WriteHeader(http.StatusConflict)
+	if err := services.SignInNewUser(name, file); err != nil {
+		switch {
+		case errors.Is(err, services.ErrInvalidImage):
+			http.Error(w, "invalid image format (PNG, JPEG, GIF, or WebP required)", http.StatusBadRequest)
+		case errors.Is(err, repository.ErrUserAlreadyExists):
+			http.Error(w, "user already exists", http.StatusConflict)
+		case errors.Is(err, repository.ErrDatabaseUnavailable):
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+		default:
+			fmt.Println("[NewSignIn]sign-up failed:", err)
+			http.Error(w, "failed to create account", http.StatusInternalServerError)
+		}
 		return
 	}
 
@@ -320,6 +433,7 @@ func NewSignIn(w http.ResponseWriter, r *http.Request) {
 
 // NewLogIn handles POST /api/v2/login (login with name, requires prior sign-up).
 func NewLogIn(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -337,13 +451,22 @@ func NewLogIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	newUser := repository.CreateUser()
-	userData := services.VerifyIfUserIsSignedUp(name)
+	userData, err := services.VerifyIfUserIsSignedUp(name)
+	if err != nil {
+		if errors.Is(err, repository.ErrDatabaseUnavailable) {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		http.Error(w, "failed to verify user", http.StatusInternalServerError)
+		return
+	}
 	if userData == nil {
 		fmt.Println("[NewLogIn] user doesn't exist")
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+
+	newUser := repository.CreateUser()
 	newUser.Name = userData.Name
 	newUser.Pfp = userData.Pfp
 
@@ -352,12 +475,7 @@ func NewLogIn(w http.ResponseWriter, r *http.Request) {
 
 	fmt.Println("new user has been added", newUser.Name, "user pfp is", newUser.Pfp)
 
-	cookie := &http.Cookie{
-		Name:  "session_id",
-		Value: session_id,
-		Path:  "/",
-	}
-	http.SetCookie(w, cookie)
+	http.SetCookie(w, newSessionCookie(r, session_id))
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("ok"))
 }

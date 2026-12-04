@@ -1,6 +1,6 @@
-"use client";;
+"use client";
 import { useEffect, useRef, useState } from "react";
-import { User } from 'lucide-react';
+import { User } from "lucide-react";
 import SubmitButton from "./submitButton";
 import { useNavigate, Link } from "react-router-dom";
 import { apiUrl } from "@/lib/api";
@@ -64,30 +64,26 @@ const blurClassMap = {
   "3xl": "backdrop-blur-3xl",
 };
 
+// Helper to convert hex color to RGB (0-1 range)
+function hexToRgb(hex) {
+  const r = parseInt(hex.substring(1, 3), 16) / 255;
+  const g = parseInt(hex.substring(3, 5), 16) / 255;
+  const b = parseInt(hex.substring(5, 7), 16) / 255;
+  return [r, g, b];
+}
+
 /**
  * A React component that renders an interactive WebGL shader background.
  */
-export function SmokeyBackground(
-  {
-    backdropBlurAmount = "sm",
-
-    // Default dark blue
-    color = "#1E40AF",
-
-    className = ""
-  }
-) {
+export function SmokeyBackground({
+  backdropBlurAmount = "sm",
+  // Default dark blue
+  color = "#1E40AF",
+  className = "",
+}) {
   const canvasRef = useRef(null);
-  const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 });
-  const [isHovering, setIsHovering] = useState(false);
-
-  // Helper to convert hex color to RGB (0-1 range)
-  const hexToRgb = hex => {
-    const r = parseInt(hex.substring(1, 3), 16) / 255;
-    const g = parseInt(hex.substring(3, 5), 16) / 255;
-    const b = parseInt(hex.substring(5, 7), 16) / 255;
-    return [r, g, b];
-  };
+  const mousePositionRef = useRef({ x: 0, y: 0 });
+  const isHoveringRef = useRef(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -114,16 +110,27 @@ export function SmokeyBackground(
 
     const vertexShader = compileShader(gl.VERTEX_SHADER, vertexSmokeySource);
     const fragmentShader = compileShader(gl.FRAGMENT_SHADER, fragmentSmokeySource);
-    if (!vertexShader || !fragmentShader) return;
+    if (!vertexShader || !fragmentShader) {
+      if (vertexShader) gl.deleteShader(vertexShader);
+      if (fragmentShader) gl.deleteShader(fragmentShader);
+      return;
+    }
 
     const program = gl.createProgram();
-    if (!program) return;
+    if (!program) {
+      gl.deleteShader(vertexShader);
+      gl.deleteShader(fragmentShader);
+      return;
+    }
     gl.attachShader(program, vertexShader);
     gl.attachShader(program, fragmentShader);
     gl.linkProgram(program);
 
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       console.error("Program linking error:", gl.getProgramInfoLog(program));
+      gl.deleteProgram(program);
+      gl.deleteShader(vertexShader);
+      gl.deleteShader(fragmentShader);
       return;
     }
 
@@ -146,37 +153,56 @@ export function SmokeyBackground(
     const iMouseLocation = gl.getUniformLocation(program, "iMouse");
     const uColorLocation = gl.getUniformLocation(program, "u_color");
 
-    let startTime = Date.now();
+    const startTime = Date.now();
     const [r, g, b] = hexToRgb(color);
     gl.uniform3f(uColorLocation, r, g, b);
 
+    let animationFrameId = null;
+    let disposed = false;
+
     const render = () => {
+      if (disposed) return;
+
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
-      canvas.width = width;
-      canvas.height = height;
-      gl.viewport(0, 0, width, height);
+      if (width > 0 && height > 0) {
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+          gl.viewport(0, 0, width, height);
+        }
 
-      const currentTime = (Date.now() - startTime) / 1000;
+        const currentTime = (Date.now() - startTime) / 1000;
+        const mousePos = mousePositionRef.current;
+        const hovering = isHoveringRef.current;
 
-      gl.uniform2f(iResolutionLocation, width, height);
-      gl.uniform1f(iTimeLocation, currentTime);
-      gl.uniform2f(
-        iMouseLocation,
-        isHovering ? mousePosition.x : width / 2,
-        isHovering ? height - mousePosition.y : height / 2
-      );
+        gl.uniform2f(iResolutionLocation, width, height);
+        gl.uniform1f(iTimeLocation, currentTime);
+        gl.uniform2f(
+          iMouseLocation,
+          hovering ? mousePos.x : width / 2,
+          hovering ? height - mousePos.y : height / 2
+        );
 
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
-      requestAnimationFrame(render);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+
+      animationFrameId = requestAnimationFrame(render);
     };
 
     const handleMouseMove = (event) => {
       const rect = canvas.getBoundingClientRect();
-      setMousePosition({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+      mousePositionRef.current = {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+      };
     };
-    const handleMouseEnter = () => setIsHovering(true);
-    const handleMouseLeave = () => setIsHovering(false);
+    const handleMouseEnter = () => {
+      isHoveringRef.current = true;
+    };
+    const handleMouseLeave = () => {
+      isHoveringRef.current = false;
+    };
 
     canvas.addEventListener("mousemove", handleMouseMove);
     canvas.addEventListener("mouseenter", handleMouseEnter);
@@ -185,11 +211,19 @@ export function SmokeyBackground(
     render();
 
     return () => {
+      disposed = true;
+      if (animationFrameId !== null) {
+        cancelAnimationFrame(animationFrameId);
+      }
       canvas.removeEventListener("mousemove", handleMouseMove);
       canvas.removeEventListener("mouseenter", handleMouseEnter);
       canvas.removeEventListener("mouseleave", handleMouseLeave);
+      gl.deleteBuffer(positionBuffer);
+      gl.deleteProgram(program);
+      gl.deleteShader(vertexShader);
+      gl.deleteShader(fragmentShader);
     };
-  }, [isHovering, mousePosition, color]);
+  }, [color]);
 
   const finalBlurClass = blurClassMap[backdropBlurAmount] || blurClassMap["sm"];
 
@@ -202,118 +236,99 @@ export function SmokeyBackground(
 }
 
 /**
- * A glassmorphism-style login form component with animated labels and Google login.
+ * A glassmorphism-style login form component with animated labels.
  */
 export function LoginForm() {
-  const [name , setName] = useState("")
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const navigate = useNavigate();
 
   const applyChange = (event) => {
-    setName(event.target.value)
-  }
+    setName(event.target.value);
+    if (error) setError("");
+  };
 
   const submit = async (e) => {
     e.preventDefault();
     const trimmedName = name.trim();
-    if (!trimmedName) return;
+    if (!trimmedName) {
+      setError("Please enter your name.");
+      return;
+    }
 
-        const resp = await fetch(apiUrl("/api/v2/login"), {
-            method: "POST",
-            credentials: "include",//accept cookies
-            headers: {
-                'content-type': 'application/json'
-            },
-            body: JSON.stringify({name:name})
-        })
-        
-        if (resp.ok){
-            navigate("/chat")
-        }
-  }
+    setIsSubmitting(true);
+    setError("");
+
+    try {
+      const resp = await fetch(apiUrl("/api/v2/login"), {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ name: trimmedName }),
+      });
+
+      if (resp.ok) {
+        navigate("/chat");
+        return;
+      }
+
+      if (resp.status === 404) {
+        setError("Account not found. Please sign up first.");
+      } else if (resp.status === 503) {
+        setError("Database is currently unavailable. Please try again later.");
+      } else {
+        setError("Login failed. Please try again.");
+      }
+    } catch {
+      setError("Unable to reach the server. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
-    <div
-      className="w-full max-w-sm p-8 space-y-6 bg-white/10 backdrop-blur-lg rounded-2xl border border-white/20 shadow-2xl">
+    <div className="w-full max-w-sm p-8 space-y-6 bg-white/10 backdrop-blur-lg rounded-2xl border border-white/20 shadow-2xl">
       <div className="text-center">
         <h2 className="text-3xl font-bold text-white">Welcome Back</h2>
         <p className="mt-2 text-sm text-gray-300">Log in to continue</p>
       </div>
-        {/* Email Input with Animated Label */}
-        <form method="POST" onSubmit={submit}>
-          <div className="relative z-0">
-            <input
-              type="text"
-              id="floating_email"
-              className="block pb-5 pt-2.5 px-0 w-full text-sm text-white bg-transparent border-0 border-b-2 border-gray-300 appearance-none focus:outline-none focus:ring-0 focus:border-blue-500 peer"
-              placeholder=""
-              onChange={applyChange}
-              required />
-
-            <label
-              htmlFor="floating_email"
-              className="absolute text-sm text-gray-300 duration-300 transform -translate-y-6 scale-75 top-3 -z-10 origin-[0] peer-focus:left-0 peer-focus:text-blue-400 peer-placeholder-shown:scale-100 peer-placeholder-shown:translate-y-0 peer-focus:scale-75 peer-focus:-translate-y-6">
-              <User className="inline-block mr-2 -mt-1" size={16} />
-              Your Name
-            </label>
-
-            <SubmitButton  name = {name}/>        
-          </div>
-        </form>
-        <div className="flex items-center justify-between">
-          <Link to="/signin" className="text-xs text-gray-300 hover:text-white transition">Sign In</Link>
-        </div>
-        {/* Password Input with Animated Label */}
-        {/* <div className="relative z-0">
+      <form method="POST" onSubmit={submit} className="space-y-4">
+        <div className="relative z-0">
           <input
-            type="password"
-            id="floating_password"
-            className="block py-2.5 px-0 w-full text-sm text-white bg-transparent border-0 border-b-2 border-gray-300 appearance-none focus:outline-none focus:ring-0 focus:border-blue-500 peer"
+            type="text"
+            id="floating_email"
+            value={name}
+            className="block pb-5 pt-2.5 px-0 w-full text-sm text-white bg-transparent border-0 border-b-2 border-gray-300 appearance-none focus:outline-none focus:ring-0 focus:border-blue-500 peer"
             placeholder=" "
-            required />
+            onChange={applyChange}
+            required
+          />
+
           <label
-            htmlFor="floating_password"
+            htmlFor="floating_email"
             className="absolute text-sm text-gray-300 duration-300 transform -translate-y-6 scale-75 top-3 -z-10 origin-[0] peer-focus:left-0 peer-focus:text-blue-400 peer-placeholder-shown:scale-100 peer-placeholder-shown:translate-y-0 peer-focus:scale-75 peer-focus:-translate-y-6">
-            <Lock className="inline-block mr-2 -mt-1" size={16} />
-            Password
+            <User className="inline-block mr-2 -mt-1" size={16} />
+            Your Name
           </label>
-        </div> */}
+        </div>
 
-        {/* <div className="flex items-center justify-between">
-          <a href="#" className="text-xs text-gray-300 hover:text-white transition">Forgot Password?</a>
-        </div> */}
+        {error && (
+          <p className="text-sm text-red-300 bg-red-950/50 border border-red-400/40 rounded-lg px-3 py-2">
+            {error}
+          </p>
+        )}
 
-
-        {/* Divider */}
-        {/* <div className="relative flex py-2 items-center">
-            <div className="flex-grow border-t border-gray-400/30"></div>
-            <span className="flex-shrink mx-4 text-gray-400 text-xs">OR CONTINUE WITH</span>
-            <div className="flex-grow border-t border-gray-400/30"></div>
-        </div> */}
-
-        {/* Google Login Button */}
-        {/* <button
-          type="button"
-          className="w-full flex items-center justify-center py-2.5 px-4 bg-white/90 hover:bg-white rounded-lg text-gray-700 font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-900 focus:ring-blue-500 transition-all duration-300">
-          <svg className="w-5 h-5 mr-2" viewBox="0 0 48 48">
-            <path
-              fill="#FFC107"
-              d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8c-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039L38.802 8.841C34.553 4.806 29.613 2.5 24 2.5C11.983 2.5 2.5 11.983 2.5 24s9.483 21.5 21.5 21.5S45.5 36.017 45.5 24c0-1.538-.135-3.022-.389-4.417z"></path><path
-            fill="#FF3D00"
-            d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12.5 24 12.5c3.059 0 5.842 1.154 7.961 3.039l5.839-5.841C34.553 4.806 29.613 2.5 24 2.5C16.318 2.5 9.642 6.723 6.306 14.691z"></path><path
-            fill="#4CAF50"
-            d="M24 45.5c5.613 0 10.553-2.306 14.802-6.341l-5.839-5.841C30.842 35.846 27.059 38 24 38c-5.039 0-9.345-2.608-11.124-6.481l-6.571 4.819C9.642 41.277 16.318 45.5 24 45.5z"></path><path
-            fill="#1976D2"
-            d="M43.611 20.083H42V20H24v8h11.303c-.792 2.237-2.231 4.166-4.087 5.571l5.839 5.841C44.196 35.123 45.5 29.837 45.5 24c0-1.538-.135-3.022-.389-4.417z"></path>
-          </svg>
-          Sign in with Google
-        </button> */}
-
-      {/* <p className="text-center text-xs text-gray-400">
-       Don't have an account? <a
-        href="#"
-        className="font-semibold text-blue-400 hover:text-blue-300 transition">Sign Up</a>
-     </p> */}
+        <SubmitButton disabled={isSubmitting} />
+      </form>
+      <div className="flex items-center justify-between">
+        <Link to="/signin" className="text-xs text-gray-300 hover:text-white transition">
+          Don&apos;t have an account? Sign Up
+        </Link>
+      </div>
     </div>
   );
 }

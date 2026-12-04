@@ -10,14 +10,18 @@ export default function LoginPage(){
 
     //once it completed do this
     useEffect(() => {
-        fetch(apiUrl("/api/v1/auth") ,{
-                credentials: "include"
-            }
-        ).then(resp => {
-            if (resp.status === 202)  navigate("/chat") 
+        let cancelled = false
+        fetch(apiUrl("/api/v1/auth"), {
+            credentials: "include"
         })
-    }
-    , [navigate])
+            .then(resp => {
+                if (!cancelled && resp.status === 202) navigate("/chat", { replace: true })
+            })
+            .catch(() => {})
+        return () => {
+            cancelled = true
+        }
+    }, [navigate])
 
 
     return(

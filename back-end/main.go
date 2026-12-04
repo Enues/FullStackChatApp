@@ -4,6 +4,7 @@ import (
 	"chatApp/database"
 	"chatApp/handlers"
 	"chatApp/origin"
+	"log"
 	"net/http"
 	"os"
 
@@ -17,12 +18,14 @@ func main() {
 	}
 
 	// Ensure uploads directory exists for profile pictures.
-	os.MkdirAll("uploads", 0755)
+	if err := os.MkdirAll("uploads", 0755); err != nil {
+		log.Printf("failed to create uploads directory: %v", err)
+	}
 
 	mux := http.NewServeMux()
 
-	// Serve uploaded profile images at /uploads/
-	mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./uploads"))))
+	// Serve uploaded profile images at /uploads/ without directory listings.
+	mux.HandleFunc("/uploads/", handlers.ServeUploads)
 
 	// Serve the SPA
 	mux.HandleFunc("/", handlers.Spa)
@@ -32,6 +35,7 @@ func main() {
 	mux.HandleFunc("/api/v1/auth", handlers.Auth)
 	mux.HandleFunc("/api/v1/user", handlers.UserData)
 	mux.HandleFunc("/api/v1/room", handlers.CreateRoom)
+	mux.HandleFunc("/api/v1/room/exists", handlers.RoomExists)
 	mux.HandleFunc("/api/v1/chat", handlers.JoinRoom)
 	mux.HandleFunc("/api/v1/chat/members", handlers.GetUsers)
 
@@ -39,7 +43,8 @@ func main() {
 	mux.HandleFunc("POST /api/v2/signin", handlers.NewSignIn)
 	mux.HandleFunc("POST /api/v2/login", handlers.NewLogIn)
 
-	http.ListenAndServe(":5000", sameOriginMiddleware(mux))
+	log.Println("Server listening on :5000")
+	log.Fatal(http.ListenAndServe(":5000", sameOriginMiddleware(mux)))
 }
 
 func sameOriginMiddleware(next http.Handler) http.Handler {

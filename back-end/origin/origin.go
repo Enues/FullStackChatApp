@@ -31,8 +31,17 @@ func isSameOrigin(requestOrigin string, request *http.Request) bool {
 	}
 
 	requestScheme := "http"
-	if request.TLS != nil {
+	if request.TLS != nil || isForwardedHTTPS(request) {
 		requestScheme = "https"
 	}
 	return strings.EqualFold(parsedOrigin.Scheme, requestScheme) && strings.EqualFold(parsedOrigin.Host, request.Host)
+}
+
+func isForwardedHTTPS(request *http.Request) bool {
+	proto := request.Header.Get("X-Forwarded-Proto")
+	if proto == "" {
+		return false
+	}
+	first := strings.TrimSpace(strings.Split(proto, ",")[0])
+	return strings.EqualFold(first, "https")
 }

@@ -2,13 +2,33 @@ package repository
 
 import (
 	"chatApp/database"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/lib/pq"
 )
+
+var (
+	ErrDatabaseUnavailable = errors.New("database unavailable")
+	ErrUserAlreadyExists   = errors.New("user already exists")
+)
+
+type incomingChatMessage struct {
+	Message string `json:"message"`
+}
+
+type outgoingChatMessage struct {
+	Message string `json:"message"`
+	Name    string `json:"name"`
+	Pfp     string `json:"pfp"`
+}
 
 const (
 	// Time allowed to write a message to the peer.
@@ -62,7 +82,27 @@ func ChatReadPump(client *ChatClient, conn *websocket.Conn) {
 			}
 			return
 		}
-		client.Room.NewMessage <- msg
+		conn.SetReadDeadline(time.Now().Add(pongWait))
+
+		var incoming incomingChatMessage
+		if err := json.Unmarshal(msg, &incoming); err != nil {
+			continue
+		}
+		trimmed := strings.TrimSpace(incoming.Message)
+		if trimmed == "" {
+			continue
+		}
+
+		payload, err := json.Marshal(outgoingChatMessage{
+			Message: trimmed,
+			Name:    client.User.Name,
+			Pfp:     client.User.Pfp,
+		})
+		if err != nil {
+			continue
+		}
+
+		client.Room.NewMessage <- payload
 	}
 }
 
@@ -155,17 +195,17 @@ func MemberWritePump(client *MemberClient, conn *websocket.Conn) {
 // --- Database helpers ---
 
 // store user in the database
-func SaveUserInDB(name, url string) bool {
+func SaveUserInDB(name, url string) error {
 	conn := database.GetDBConnection()
 	if conn == nil {
 		fmt.Println("SaveUserInDB: no database connection")
-		return false
+		return ErrDatabaseUnavailable
 	}
 
 	transaction, err := conn.Begin()
 	if err != nil {
 		fmt.Println("SaveUserInDB: failed to begin transaction:", err)
-		return false
+		return err
 	}
 	defer transaction.Rollback() // no-op after successful Commit
 
@@ -177,7 +217,7 @@ func SaveUserInDB(name, url string) bool {
 
 	if err != nil {
 		fmt.Println("failed to insert new profile:", err)
-		return false
+		return err
 	}
 
 	_, err = transaction.Exec(
@@ -188,15 +228,19 @@ func SaveUserInDB(name, url string) bool {
 
 	if err != nil {
 		fmt.Println("failed to insert new user:", err)
-		return false
+		var pqErr *pq.Error
+		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+			return ErrUserAlreadyExists
+		}
+		return err
 	}
 
 	if err = transaction.Commit(); err != nil {
 		fmt.Println("SaveUserInDB: commit failed:", err)
-		return false
+		return err
 	}
 
-	return true
+	return nil
 }
 
 type UserNameAndPfp struct {
@@ -204,37 +248,27 @@ type UserNameAndPfp struct {
 	Pfp  string
 }
 
-func VerifyIfUserIsSignedUp(name string) (userData *UserNameAndPfp) {
+func VerifyIfUserIsSignedUp(name string) (*UserNameAndPfp, error) {
 	conn := database.GetDBConnection()
 	if conn == nil {
 		fmt.Println("VerifyIfUserIsSignedUp: no database connection")
-		return nil
+		return nil, ErrDatabaseUnavailable
 	}
 
-	rows, err := conn.Query("SELECT users.user_name, profiles.profile_url "+
+	var temp UserNameAndPfp
+	err := conn.QueryRow("SELECT users.user_name, profiles.profile_url "+
 		"FROM users "+
 		"JOIN profiles ON users.profile_id = profiles.profile_id "+
 		"WHERE users.user_name = $1 ",
 		name,
-	)
+	).Scan(&temp.Name, &temp.Pfp)
 	if err != nil {
-		fmt.Println("failed to retrieve data from database")
-		return nil
-	}
-
-	defer rows.Close()
-
-	if rows.Next() {
-		var temp UserNameAndPfp
-		err = rows.Scan(&temp.Name, &temp.Pfp)
-		if err != nil {
-			fmt.Println("error while reading data for user")
-			return nil
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
 		}
-		return &temp
-
-	} else {
-		return nil
+		fmt.Println("failed to retrieve data from database:", err)
+		return nil, err
 	}
 
+	return &temp, nil
 }

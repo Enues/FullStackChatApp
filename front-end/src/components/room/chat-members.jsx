@@ -1,19 +1,15 @@
-import { RoomContext, RoomMessagesAndMemmbersContext } from "@/context/roomContext"
-import { useContext } from "react"
-import { ChatMemberBox } from "./chat-member-box"
-import { useEffect } from "react"
-import { useRef } from "react"
-import { webSocketUrl } from "@/lib/api"
+import { RoomContext, RoomMessagesAndMemmbersContext } from "@/context/roomContext";
+import { useContext, useEffect, useRef } from "react";
+import { ChatMemberBox } from "./chat-member-box";
+import { webSocketUrl } from "@/lib/api";
 
-export function ChatMembers(){
+export function ChatMembers() {
+    const membersWebSocket = useRef(null);
+    const { roomId } = useContext(RoomContext);
+    const { roomMembers, setRoomMembers } = useContext(RoomMessagesAndMemmbersContext);
 
-    const membersWebSocket = useRef(null)
-    const {roomId} = useContext(RoomContext)
-    const {roomMembers , setRoomMembers} = useContext(RoomMessagesAndMemmbersContext)
-
-    //join room with cookie and room id
-    useEffect(() =>{
-        // Guard: if no room ID, don't try to connect.
+    // Join room members feed with cookie and room id.
+    useEffect(() => {
         if (!roomId) return;
 
         let reconnectTimer = null;
@@ -32,9 +28,13 @@ export function ChatMembers(){
                 reconnectAttempt = 0;
             };
 
-            socket.onmessage = (msg) =>{
-                const data = JSON.parse(msg.data);
-                setRoomMembers(Array.isArray(data.members) ? data.members : []);
+            socket.onmessage = (msg) => {
+                try {
+                    const data = JSON.parse(msg.data);
+                    setRoomMembers(Array.isArray(data?.members) ? data.members : []);
+                } catch (err) {
+                    console.error("Failed to parse members message:", err);
+                }
             };
 
             socket.onerror = (err) => {
@@ -62,16 +62,14 @@ export function ChatMembers(){
                 membersWebSocket.current = null;
             }
         };
-    }, [roomId, setRoomMembers])
+    }, [roomId, setRoomMembers]);
 
     return (
-        <div className="h-full w-[16rem] b-l b-black b-solid flex flex-col text-white border-l border-black
-                        pl-4 bg-gradient-to-b from-[#313338] via-gray-[#202124] to-[#313338] ">
-            <span className="mb-9 border-b border-black pb-4">Chat Members Are </span>
-            {
-                roomMembers.map((roomMember) => {
-                    return (<ChatMemberBox key={roomMember.id ?? roomMember.name} roomMember={roomMember}/>
-                    )})}
+        <div className="h-full w-[16rem] shrink-0 overflow-y-auto flex flex-col text-white border-l border-black p-4 bg-gradient-to-b from-[#313338] via-[#202124] to-[#313338]">
+            <span className="mb-6 border-b border-black pb-3 font-semibold">Chat Members</span>
+            {roomMembers.map((roomMember) => (
+                <ChatMemberBox key={roomMember.id ?? roomMember.name} roomMember={roomMember} />
+            ))}
         </div>
-    )
+    );
 }

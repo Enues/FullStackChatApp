@@ -15,32 +15,35 @@ import SignInPage from './pages/signInPage';
 
 
 const router = createBrowserRouter([
-  {path: "/", element: <LoginPage/>},
-  {path: "/signin" , element:<SignInPage/>},
-
+  { path: "/", element: <LoginPage /> },
+  { path: "/signin", element: <SignInPage /> },
   {
-    //check if i can go to that page
-      element: <Auth/>,
-      errorElement: <Navigate to="/" replace />,
-      //do children
-      //like this i have auth for all pages no need to worry :)
-      children:[
-        {path: "/chat", element:<ChatPage/>},
-        {path: "/chat/room", element:<ChatRoomPage/>},
-
-      ]
-    }
+    element: <Auth />,
+    errorElement: <Navigate to="/" replace />,
+    children: [
+      { path: "/chat", element: <ChatPage /> },
+      { path: "/chat/room", element: <ChatRoomPage /> },
+    ],
+  },
+  { path: "*", element: <Navigate to="/" replace /> },
 ])
 
+function getInitialRoomId() {
+  try {
+    return sessionStorage.getItem("room_id") || ""
+  } catch {
+    return ""
+  }
+}
 
 function App() {
-  const [roomId , setRoomId ] = useState("")
-  const [name , setName] = useState("guest")
-  const [pfp , setPfp] = useState("")
+  const [roomId, setRoomId] = useState(getInitialRoomId)
+  const [name, setName] = useState("guest")
+  const [pfp, setPfp] = useState("")
 
   return (
-    <RoomContext.Provider value = {{ roomId , setRoomId , name , setName,pfp , setPfp}}>
-      <RouterProvider router={router}/>
+    <RoomContext.Provider value={{ roomId, setRoomId, name, setName, pfp, setPfp }}>
+      <RouterProvider router={router} />
     </RoomContext.Provider>
   )
 }

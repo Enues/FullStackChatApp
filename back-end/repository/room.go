@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"sort"
 	"sync"
 )
 
@@ -40,7 +41,7 @@ type Room struct {
 }
 
 func CreateRoom() *Room {
-	var roomId int64 = rand.Int64N(math.MaxInt64)
+	roomId := rand.Int64N(math.MaxInt64-1) + 1
 
 	var room *Room = &Room{
 		Id:            roomId,
@@ -138,6 +139,9 @@ func (r *Room) UsersToJSON() []byte {
 	seen := make(map[int64]bool)
 	members := make([]memberInfo, 0, len(r.chatClients))
 	for client := range r.chatClients {
+		if client.User == nil {
+			continue
+		}
 		if !seen[client.User.Id] {
 			seen[client.User.Id] = true
 			members = append(members, memberInfo{
@@ -148,6 +152,13 @@ func (r *Room) UsersToJSON() []byte {
 		}
 	}
 	r.mu.RUnlock()
+
+	sort.Slice(members, func(i, j int) bool {
+		if members[i].Name != members[j].Name {
+			return members[i].Name < members[j].Name
+		}
+		return members[i].ID < members[j].ID
+	})
 
 	answer, err := json.Marshal(jsonResponse{Members: members})
 	if err != nil {
